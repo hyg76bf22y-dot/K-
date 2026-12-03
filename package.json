@@ -1,0 +1,21 @@
+{
+  "name": "ai-calorie-scanner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "ios:sync": "npm run build && cap sync ios",
+    "ios:open": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/ios": "^9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.0.0"
+  },
+  "overrides": {
+    "tar": "^8.1.0"
+  }
+}

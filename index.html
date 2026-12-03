@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI Calorie Scanner Mobile</title>
+    <meta name="theme-color" content="#09090b">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="AI Калории">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="apple-touch-icon" href="./icons/icon-180.png">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            overscroll-behavior: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            background-color: #000;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+        @keyframes scanLine {
+            0% { top: 10%; opacity: 0; }
+            15% { opacity: 1; }
+            85% { opacity: 1; }
+            100% { top: 90%; opacity: 0; }
+        }
+        .scanner-laser {
+            position: absolute;
+            left: 5%;
+            right: 5%;
+            height: 3px;
+            background: linear-gradient(90deg, transparent, #10b981, #34d399, #10b981, transparent);
+            box-shadow: 0 0 15px #10b981, 0 0 30px #10b981;
+            animation: scanLine 2s infinite ease-in-out;
+            border-radius: 999px;
+        }
+        .bottom-sheet {
+            transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+        }
+    </style>
+</head>
+<body class="h-[100dvh] w-screen overflow-hidden flex flex-col text-white relative">
+    <div class="relative flex-1 w-full h-full bg-zinc-950 overflow-hidden">
+        <video id="camera-stream" autoplay playsinline muted class="w-full h-full object-cover"></video>
+        <canvas id="capture-canvas" class="hidden"></canvas>
+        <img id="frozen-frame" class="hidden w-full h-full object-cover absolute inset-0 z-10" alt="Снимок блюда">
+
+        <div id="viewfinder-overlay" class="absolute inset-0 z-10 pointer-events-none flex items-center justify-center p-8">
+            <div class="w-full max-w-xs aspect-square relative">
+                <div class="absolute top-0 left-0 w-8 h-8 border-t-4 border-l-4 border-white/80 rounded-tl-2xl"></div>
+                <div class="absolute top-0 right-0 w-8 h-8 border-t-4 border-r-4 border-white/80 rounded-tr-2xl"></div>
+                <div class="absolute bottom-0 left-0 w-8 h-8 border-b-4 border-l-4 border-white/80 rounded-bl-2xl"></div>
+                <div class="absolute bottom-0 right-0 w-8 h-8 border-b-4 border-r-4 border-white/80 rounded-br-2xl"></div>
+                <div id="scan-laser" class="scanner-laser hidden"></div>
+            </div>
+        </div>
+
+        <div class="absolute top-0 left-0 right-0 z-20 p-4 pt-safe flex justify-between items-center bg-gradient-to-b from-black/70 to-transparent">
+            <div class="flex items-center gap-2 bg-black/40 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10">
+                <i data-lucide="sparkles" class="w-4 h-4 text-emerald-400"></i>
+                <span class="text-sm font-medium tracking-wide">AI Калории</span>
+            </div>
+            <div class="flex gap-2">
+                <button id="switch-camera-btn" class="p-2.5 rounded-full bg-black/40 backdrop-blur-md border border-white/10 active:scale-95 transition" title="Сменить камеру">
+                    <i data-lucide="refresh-cw" class="w-5 h-5"></i>
+                </button>
+                <button id="settings-btn" class="p-2.5 rounded-full bg-black/40 backdrop-blur-md border border-white/10 active:scale-95 transition" title="Настройки API">
+                    <i data-lucide="key" class="w-5 h-5"></i>
+                </button>
+            </div>
+        </div>
+
+        <div id="camera-fallback" class="hidden absolute inset-0 z-10 flex flex-col items-center justify-center p-6 text-center bg-zinc-900">
+            <div class="w-16 h-16 rounded-full bg-zinc-800 flex items-center justify-center mb-4">
+                <i data-lucide="camera-off" class="w-8 h-8 text-zinc-400"></i>
+            </div>
+            <h3 class="text-lg font-semibold mb-2">Камера недоступна</h3>
+            <p class="text-sm text-zinc-400 mb-6 max-w-xs">Разрешите доступ к камере в настройках браузера или выберите готовое фото из галереи.</p>
+            <label class="px-5 py-3 bg-emerald-500 hover:bg-emerald-600 text-black font-semibold rounded-xl cursor-pointer active:scale-95 transition flex items-center gap-2">
+                <i data-lucide="image" class="w-5 h-5"></i>
+                <span>Выбрать фото из галереи</span>
+                <input type="file" id="gallery-input" accept="image/*" class="hidden">
+            </label>
+        </div>
+
+        <div id="controls-bar" class="absolute bottom-0 left-0 right-0 z-20 pb-8 pt-6 px-6 bg-gradient-to-t from-black/90 via-black/50 to-transparent flex items-center justify-around">
+            <label class="w-12 h-12 rounded-full bg-white/15 backdrop-blur-md flex items-center justify-center cursor-pointer active:scale-90 transition border border-white/10">
+                <i data-lucide="image" class="w-5 h-5 text-white"></i>
+                <input type="file" id="gallery-input-mini" accept="image/*" class="hidden">
+            </label>
+            <button id="capture-btn" class="w-20 h-20 rounded-full p-1.5 border-4 border-white flex items-center justify-center active:scale-90 transition shadow-lg shadow-black/50">
+                <div class="w-full h-full rounded-full bg-white flex items-center justify-center">
+                    <i data-lucide="scan-line" class="w-8 h-8 text-black"></i>
+                </div>
+            </button>
+            <button id="history-btn" class="w-12 h-12 rounded-full bg-white/15 backdrop-blur-md flex flex-col items-center justify-center active:scale-90 transition border border-white/10 relative">
+                <i data-lucide="flame" class="w-5 h-5 text-orange-400"></i>
+                <span id="daily-total-badge" class="text-[10px] font-bold leading-none mt-0.5">0</span>
+            </button>
+        </div>
+    </div>
+
+    <div id="result-sheet" class="bottom-sheet fixed inset-x-0 bottom-0 z-30 bg-zinc-900 rounded-t-3xl border-t border-white/10 p-6 pb-8 transform translate-y-full shadow-2xl">
+        <div class="w-12 h-1.5 bg-zinc-700 rounded-full mx-auto mb-5"></div>
+        <div id="result-content">
+            <div class="flex justify-between items-start gap-4 mb-4">
+                <div>
+                    <span class="text-xs font-medium uppercase tracking-wider text-emerald-400">Распознанное блюдо</span>
+                    <h2 id="food-name" class="text-2xl font-bold text-white mt-0.5 leading-tight">Овсянка с ягодами</h2>
+                    <p id="food-weight" class="text-sm text-zinc-400 mt-1">Примерный вес: ~250 г</p>
+                </div>
+                <div class="bg-emerald-500/15 border border-emerald-500/30 px-4 py-2.5 rounded-2xl text-right shrink-0">
+                    <div id="food-calories" class="text-2xl font-extrabold text-emerald-400 leading-none">320</div>
+                    <div class="text-xs text-emerald-300/80 font-medium mt-1">ккал</div>
+                </div>
+            </div>
+            <div class="grid grid-cols-3 gap-3 mb-5">
+                <div class="bg-zinc-800/80 p-3 rounded-2xl border border-white/5 text-center">
+                    <div class="text-xs text-zinc-400 mb-1">Белки</div>
+                    <div id="food-protein" class="text-base font-bold text-blue-400">12 г</div>
+                </div>
+                <div class="bg-zinc-800/80 p-3 rounded-2xl border border-white/5 text-center">
+                    <div class="text-xs text-zinc-400 mb-1">Жиры</div>
+                    <div id="food-fat" class="text-base font-bold text-amber-400">8 г</div>
+                </div>
+                <div class="bg-zinc-800/80 p-3 rounded-2xl border border-white/5 text-center">
+                    <div class="text-xs text-zinc-400 mb-1">Углеводы</div>
+                    <div id="food-carbs" class="text-base font-bold text-purple-400">48 г</div>
+                </div>
+            </div>
+            <p id="food-comment" class="text-sm text-zinc-300 bg-zinc-800/50 p-3.5 rounded-xl border border-white/5 mb-6 leading-relaxed">
+                Сбалансированный завтрак, богатый сложными углеводами и клетчаткой.
+            </p>
+            <div class="flex gap-3">
+                <button id="retake-btn" class="flex-1 py-3.5 px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 font-semibold text-sm transition active:scale-95">
+                    Переснять
+                </button>
+                <button id="add-diary-btn" class="flex-1 py-3.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm transition active:scale-95 flex items-center justify-center gap-2">
+                    <i data-lucide="plus" class="w-4 h-4"></i>
+                    <span>В дневник</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="settings-modal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-zinc-900 border border-white/10 rounded-3xl w-full max-w-sm p-6 shadow-2xl">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-bold">Настройки Gemini API</h3>
+                <button id="close-settings-btn" class="p-1 text-zinc-400 hover:text-white">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <p class="text-xs text-zinc-400 mb-4 leading-relaxed">
+                Введите ваш бесплатный API-ключ от Google AI Studio, чтобы нейросеть распознавала реальные блюда с камеры. Без ключа приложение работает в демо-режиме.
+            </p>
+            <input type="password" id="api-key-input" placeholder="AIzaSy..." class="w-full bg-zinc-800 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 mb-4">
+            <button id="save-api-btn" class="w-full py-3 bg-emerald-500 text-black font-bold rounded-xl text-sm active:scale-95 transition">
+                Сохранить ключ
+            </button>
+        </div>
+    </div>
+
+    <div id="diary-modal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center">
+        <div class="bg-zinc-900 border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl w-full max-w-md p-6 max-h-[80vh] flex flex-col">
+            <div class="flex justify-between items-center mb-4">
+                <div>
+                    <h3 class="text-lg font-bold">Дневник питания</h3>
+                    <p class="text-xs text-zinc-400">Всего за сегодня: <span id="modal-total-kcal" class="text-emerald-400 font-bold">0 ккал</span></p>
+                </div>
+                <button id="close-diary-btn" class="p-2 bg-zinc-800 rounded-full text-zinc-400 hover:text-white">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div id="diary-list" class="flex-1 overflow-y-auto space-y-2.5 my-2 pr-1"></div>
+            <button id="clear-diary-btn" class="mt-4 w-full py-2.5 bg-red-500/10 text-red-400 border border-red-500/20 rounded-xl text-xs font-semibold">
+                Очистить дневник
+            </button>
+        </div>
+    </div>
+
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-zinc-800/95 backdrop-blur-md text-white text-xs font-medium px-4 py-2.5 rounded-full border border-white/10 shadow-xl opacity-0 pointer-events-none transition-opacity duration-300">
+        Уведомление
+    </div>
+
+    <script>
+        lucide.createIcons();
+
+        const video = document.getElementById('camera-stream');
+        const canvas = document.getElementById('capture-canvas');
+        const frozenFrame = document.getElementById('frozen-frame');
+        const scanLaser = document.getElementById('scan-laser');
+        const captureBtn = document.getElementById('capture-btn');
+        const switchCameraBtn = document.getElementById('switch-camera-btn');
+        const resultSheet = document.getElementById('result-sheet');
+        const retakeBtn = document.getElementById('retake-btn');
+        const addDiaryBtn = document.getElementById('add-diary-btn');
+        const cameraFallback = document.getElementById('camera-fallback');
+
+        let currentFacingMode = 'environment';
+        let currentStream = null;
+        let lastAnalyzedItem = null;
+        let diary = JSON.parse(localStorage.getItem('calorie_diary') || '[]');
+        let apiKey = localStorage.getItem('gemini_api_key') || '';
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.classList.remove('opacity-0');
+            setTimeout(() => toast.classList.add('opacity-0'), 2800);
+        }
+
+        function updateDiaryUI() {
+            const total = diary.reduce((sum, item) => sum + (Number(item.calories) || 0), 0);
+            document.getElementById('daily-total-badge').textContent = total;
+            document.getElementById('modal-total-kcal').textContent = `${total} ккал`;
+
+            const list = document.getElementById('diary-list');
+            list.replaceChildren();
+            if (diary.length === 0) {
+                const emptyMessage = document.createElement('div');
+                emptyMessage.className = 'text-center text-zinc-500 text-sm py-8';
+                emptyMessage.textContent = 'Пока нет записанных блюд';
+                list.append(emptyMessage);
+                return;
+            }
+
+            diary.forEach((item) => {
+                const row = document.createElement('div');
+                row.className = 'flex justify-between items-center bg-zinc-800/70 p-3 rounded-xl border border-white/5';
+                const details = document.createElement('div');
+                const name = document.createElement('div');
+                name.className = 'font-semibold text-sm text-white';
+                name.textContent = item.name ?? '';
+                const macros = document.createElement('div');
+                macros.className = 'text-xs text-zinc-400';
+                macros.textContent = `Б: ${item.protein ?? 0}г • Ж: ${item.fat ?? 0}г • У: ${item.carbs ?? 0}г`;
+                const calories = document.createElement('div');
+                calories.className = 'text-emerald-400 font-bold text-sm';
+                calories.textContent = `${item.calories ?? 0} ккал`;
+                details.append(name, macros);
+                row.append(details, calories);
+                list.append(row);
+            });
+        }
+        updateDiaryUI();
+
+        async function startCamera() {
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+            }
+            try {
+                const constraints = {
+                    video: {
+                        facingMode: { ideal: currentFacingMode },
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    },
+                    audio: false
+                };
+                currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+                video.srcObject = currentStream;
+                cameraFallback.classList.add('hidden');
+            } catch (err) {
+                console.warn('Ошибка доступа к камере:', err);
+                cameraFallback.classList.remove('hidden');
+            }
+        }
+
+        switchCameraBtn.addEventListener('click', () => {
+            currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+            startCamera();
+        });
+
+        function resetScanner() {
+            frozenFrame.classList.add('hidden');
+            scanLaser.classList.add('hidden');
+            resultSheet.classList.add('translate-y-full');
+            captureBtn.disabled = false;
+        }
+        retakeBtn.addEventListener('click', resetScanner);
+
+        captureBtn.addEventListener('click', () => {
+            if (!video.videoWidth) {
+                showToast('Камера еще не готова');
+                return;
+            }
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            processImage(canvas.toDataURL('image/jpeg', 0.8));
+        });
+
+        function handleGalleryUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => processImage(e.target.result);
+            reader.readAsDataURL(file);
+        }
+        document.getElementById('gallery-input').addEventListener('change', handleGalleryUpload);
+        document.getElementById('gallery-input-mini').addEventListener('change', handleGalleryUpload);
+
+        async function processImage(base64DataUrl) {
+            captureBtn.disabled = true;
+            frozenFrame.src = base64DataUrl;
+            frozenFrame.classList.remove('hidden');
+            scanLaser.classList.remove('hidden');
+
+            const base64Image = base64DataUrl.split(',')[1];
+            try {
+                let resultData;
+
+                if (!apiKey) {
+                    await new Promise(r => setTimeout(r, 1800));
+                    resultData = {
+                        name: "Творожный кекс (Демо)",
+                        weight: 120,
+                        calories: 385,
+                        protein: 11,
+                        fat: 18,
+                        carbs: 44,
+                        comment: "Демо-режим: нажмите на иконку ключа вверху и добавьте Gemini API Key для распознавания реальных фото."
+                    };
+                } else {
+                    const prompt = `Проанализируй это фото еды. Определи название блюда, примерный вес порции в граммах, калорийность и БЖУ.
+                    Верни ответ СТРОГО в формате JSON без markdown-разметки со следующими полями:
+                    {"name": "Название блюда", "weight": 250, "calories": 350, "protein": 15, "fat": 12, "carbs": 45, "comment": "Краткий совет или описание на русском (1 предложение)"}`;
+
+                    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{
+                                parts: [
+                                    { text: prompt },
+                                    { inline_data: { mime_type: "image/jpeg", data: base64Image } }
+                                ]
+                            }],
+                            generationConfig: {
+                                temperature: 0.2,
+                                response_mime_type: "application/json"
+                            }
+                        })
+                    });
+
+                    if (!response.ok) throw new Error('Ошибка API ключа или сети');
+                    const json = await response.json();
+                    const textResponse = json.candidates[0].content.parts[0].text;
+                    resultData = JSON.parse(textResponse);
+                }
+
+                displayResults(resultData);
+            } catch (error) {
+                console.error(error);
+                showToast('Ошибка анализа. Проверьте API-ключ или интернет.');
+                resetScanner();
+            } finally {
+                scanLaser.classList.add('hidden');
+            }
+        }
+
+        function displayResults(data) {
+            lastAnalyzedItem = data;
+            document.getElementById('food-name').textContent = data.name || 'Неизвестное блюдо';
+            document.getElementById('food-weight').textContent = `Примерный вес: ~${data.weight || 0} г`;
+            document.getElementById('food-calories').textContent = data.calories || 0;
+            document.getElementById('food-protein').textContent = `${data.protein || 0} г`;
+            document.getElementById('food-fat').textContent = `${data.fat || 0} г`;
+            document.getElementById('food-carbs').textContent = `${data.carbs || 0} г`;
+            document.getElementById('food-comment').textContent = data.comment || '';
+            resultSheet.classList.remove('translate-y-full');
+        }
+
+        addDiaryBtn.addEventListener('click', () => {
+            if (!lastAnalyzedItem) return;
+            diary.unshift(lastAnalyzedItem);
+            localStorage.setItem('calorie_diary', JSON.stringify(diary));
+            updateDiaryUI();
+            showToast(`+${lastAnalyzedItem.calories} ккал добавлено в дневник`);
+            resetScanner();
+        });
+
+        const settingsModal = document.getElementById('settings-modal');
+        document.getElementById('settings-btn').addEventListener('click', () => {
+            document.getElementById('api-key-input').value = apiKey;
+            settingsModal.classList.remove('hidden');
+        });
+        document.getElementById('close-settings-btn').addEventListener('click', () => settingsModal.classList.add('hidden'));
+        document.getElementById('save-api-btn').addEventListener('click', () => {
+            apiKey = document.getElementById('api-key-input').value.trim();
+            localStorage.setItem('gemini_api_key', apiKey);
+            settingsModal.classList.add('hidden');
+            showToast(apiKey ? 'API-ключ сохранен!' : 'Включен демо-режим');
+        });
+
+        const diaryModal = document.getElementById('diary-modal');
+        document.getElementById('history-btn').addEventListener('click', () => diaryModal.classList.remove('hidden'));
+        document.getElementById('close-diary-btn').addEventListener('click', () => diaryModal.classList.add('hidden'));
+        document.getElementById('clear-diary-btn').addEventListener('click', () => {
+            diary = [];
+            localStorage.removeItem('calorie_diary');
+            updateDiaryUI();
+            showToast('Дневник очищен');
+        });
+
+        if ('serviceWorker' in navigator && location.protocol === 'https:') {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(error => {
+                    console.error('Не удалось зарегистрировать service worker:', error);
+                });
+            });
+        }
+
+        window.addEventListener('load', startCamera);
+    </script>
+</body>
+</html>
